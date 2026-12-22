@@ -4,21 +4,28 @@ declare(strict_types=1);
 
 namespace Plamen911\ShopifyAdmin;
 
-/** How many times to try, and how long to wait in between. */
-final class RetryPolicy
-{
-    /** @var \Closure(): float */
-    private readonly \Closure $random;
+use Closure;
+use InvalidArgumentException;
 
-    /** @param (\Closure(): float)|null $random Returns a number from 0 to 1 */
+/** How many times to try, and how long to wait in between. */
+final readonly class RetryPolicy
+{
+    /** @var Closure(): float */
+    private Closure $random;
+
+    /**
+     * @param (Closure(): float)|null $random Returns a number from 0 to 1
+     * @param float $maxRetryAfter Give up when Shopify asks to wait longer than this many seconds
+     */
     public function __construct(
-        public readonly int $maxAttempts = 5,
-        private readonly float $baseDelay = 1.0,
-        private readonly float $maxDelay = 30.0,
-        ?\Closure $random = null,
+        public int $maxAttempts = 5,
+        private float $baseDelay = 1.0,
+        private float $maxDelay = 30.0,
+        ?Closure $random = null,
+        public float $maxRetryAfter = 60.0,
     ) {
         if ($maxAttempts < 1) {
-            throw new \InvalidArgumentException('maxAttempts must be at least 1.');
+            throw new InvalidArgumentException('maxAttempts must be at least 1.');
         }
         $this->random = $random ?? static fn (): float => random_int(0, 1_000_000) / 1_000_000;
     }

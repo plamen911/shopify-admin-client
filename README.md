@@ -38,9 +38,12 @@ The bucket is tracked per `Client` object. Several workers on one store share Sh
 | Throttled (`THROTTLED` or HTTP 429) | retry | retry, because Shopify did not run it |
 | Connection was never made | retry | retry |
 | Timeout, HTTP 5xx, internal error, unreadable response | retry | `OutcomeUnknownException` |
-| Invalid query, missing permission, cost too high | exception | exception |
+| Part of the response failed, for example a field without permission | exception | `OutcomeUnknownException`, because the change may have been applied |
+| Invalid query, no access to the operation, cost too high | exception | exception |
 
 After a timeout, a mutation may already have been applied. Sending it again could create a second order or refund, so the client stops and lets the caller check. If running it twice is harmless, for example because it carries an `@idempotent` key, pass `repeatable: true`.
+
+A failed token request is retried too, because the operation itself has not been sent yet. If Shopify asks for a wait of more than 60 seconds, the client throws instead of blocking the process. `RetryPolicy` can change that limit.
 
 When Shopify sends `userErrors`, `mutate()` throws `UserErrorsException`, so a rejected change cannot pass as a success.
 

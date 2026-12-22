@@ -41,7 +41,7 @@ final class CostBudget
         return max(0.0, (min($cost, $this->maximum) - $availableNow) / $this->restoreRate);
     }
 
-    /** @param array<mixed>|null $json Decoded GraphQL response */
+    /** @param array|null $json Decoded GraphQL response */
     public function record(string $document, ?array $json): void
     {
         $cost = $json['extensions']['cost'] ?? null;

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Plamen911\ShopifyAdmin;
 
+use Generator;
+use InvalidArgumentException;
+use JsonException;
+use LogicException;
 use Plamen911\ShopifyAdmin\Exception\GraphQLException;
 use Plamen911\ShopifyAdmin\Exception\HttpException;
 use Plamen911\ShopifyAdmin\Exception\OutcomeUnknownException;
@@ -34,13 +38,14 @@ final class Client
      * Reads data. Any temporary failure is retried.
      *
      * @param array<string, mixed> $variables
-     * @return array<mixed> The "data" of the response
+     * @return array The "data" of the response
+     * @throws JsonException when the variables cannot be encoded
      */
     public function query(string $document, array $variables = []): array
     {
         if (self::containsMutation($document)) {
             // Sent as a query, a mutation could be repeated after a timeout.
-            throw new \InvalidArgumentException('Use mutate() for mutations.');
+            throw new InvalidArgumentException('Use mutate() for mutations.');
         }
 
         return $this->execute($document, $variables, repeatable: true);
@@ -52,9 +57,10 @@ final class Client
      * @param array<string, mixed> $variables
      * @param bool $repeatable Set it only when running the mutation twice does no harm, for example
      *                         because it carries an @idempotent key or sets a fixed value
-     * @return array<mixed> The "data" of the response
+     * @return array The "data" of the response
      * @throws UserErrorsException     when Shopify rejects the input
      * @throws OutcomeUnknownException when it is not known whether the mutation was applied
+     * @throws JsonException           when the variables cannot be encoded
      */
     public function mutate(string $document, array $variables = [], bool $repeatable = false): array
     {
@@ -80,9 +86,10 @@ final class Client
      *
      * @param string $path Where the connection is in "data", for example "products" or "order.lineItems"
      * @param array<string, mixed> $variables
-     * @return \Generator<int, array<mixed>>
+     * @return Generator<int, array>
+     * @throws JsonException when the variables cannot be encoded
      */
-    public function paginate(string $document, string $path, array $variables = []): \Generator
+    public function paginate(string $document, string $path, array $variables = []): Generator
     {
         $cursor = null;
         do {
@@ -91,7 +98,7 @@ final class Client
                 $connection = $connection[$key] ?? null;
             }
             if (!isset($connection['nodes'], $connection['pageInfo']['hasNextPage'])) {
-                throw new \LogicException("No connection with nodes and pageInfo at \"{$path}\".");
+                throw new LogicException("No connection with nodes and pageInfo at \"{$path}\".");
             }
 
             foreach ($connection['nodes'] as $node) {
@@ -103,14 +110,14 @@ final class Client
             $hasNext = $connection['pageInfo']['hasNextPage'];
             if ($hasNext && ($cursor === null || $cursor === $previous)) {
                 // Otherwise a query that ignores $cursor would load the first page forever.
-                throw new \LogicException('The cursor did not move. Does the query use "after: $cursor" and select endCursor?');
+                throw new LogicException('The cursor did not move. Does the query use "after: $cursor" and select endCursor?');
             }
         } while ($hasNext);
     }
 
     /**
      * @param array<string, mixed> $variables
-     * @return array<mixed>
+     * @throws JsonException when the variables cannot be encoded
      */
     private function execute(string $document, array $variables, bool $repeatable): array
     {
@@ -124,11 +131,20 @@ final class Client
             $this->clock->sleep($this->budget->delayFor($document));
             $retryAfter = null;
 
-            // The token request is outside the try block: when it fails, the operation was never sent.
+            try {
+                $token = $this->tokens->token();
+            } catch (TransportException|HttpException $exception) {
+                // The operation itself was not sent yet, so even a mutation can be tried again.
+                $temporary = $exception instanceof TransportException || self::isTemporary($exception->response->status);
+                $this->retryOrThrow($exception, $attempt, notRun: $temporary, unclear: false, repeatable: $repeatable);
+                $this->clock->sleep($this->retries->backoff($attempt));
+                continue;
+            }
+
             $request = new HttpRequest($this->endpoint, [
                 'Content-Type' => 'application/json',
                 'Accept' => 'application/json',
-                'X-Shopify-Access-Token' => $this->tokens->token(),
+                'X-Shopify-Access-Token' => $token,
             ], $body);
 
             try {
@@ -155,8 +171,12 @@ final class Client
                     || ($response->status === 200 && empty($errors));
                 $retryAfter = $response->retryAfter();
                 $failure = is_array($errors) && $errors !== []
-                    ? new GraphQLException($errors)
+                    ? new GraphQLException($errors, is_array($json['data'] ?? null) ? $json['data'] : [])
                     : new HttpException('Unexpected response from Shopify', $response);
+
+                if (!$repeatable && self::mutationRan($json)) {
+                    throw new OutcomeUnknownException($failure);
+                }
             } catch (TransportException $exception) {
                 $throttled = false;
                 $serverFailed = !$exception->neverSent;
@@ -164,6 +184,11 @@ final class Client
             }
 
             $this->retryOrThrow($failure, $attempt, $throttled, $serverFailed, $repeatable);
+
+            if ($retryAfter !== null && $retryAfter > $this->retries->maxRetryAfter) {
+                // Let the caller decide, instead of blocking the process for hours.
+                throw $failure;
+            }
 
             // After a throttled query the budget knows the exact wait, and delayFor() adds it above.
             $this->clock->sleep($retryAfter ?? $this->retries->backoff($attempt));
@@ -189,6 +214,37 @@ final class Client
         if (!$temporary || $attempt >= $this->retries->maxAttempts) {
             throw $failure;
         }
+    }
+
+    private static function isTemporary(int $status): bool
+    {
+        return $status === 429 || $status >= 500;
+    }
+
+    /**
+     * A mutation can be applied while a field of its response fails, for example because of a missing permission.
+     * It ran if it returned a payload, or if the error is somewhere inside its payload.
+     */
+    private static function mutationRan(?array $json): bool
+    {
+        $data = $json['data'] ?? null;
+        if (!is_array($data)) {
+            return false; // The document was refused before anything ran.
+        }
+
+        foreach ($data as $payload) {
+            if ($payload !== null) {
+                return true;
+            }
+        }
+
+        foreach (is_array($json['errors'] ?? null) ? $json['errors'] : [] as $error) {
+            if (is_array($error['path'] ?? null) && count($error['path']) > 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function containsMutation(string $document): bool

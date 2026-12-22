@@ -7,6 +7,7 @@ namespace Plamen911\ShopifyAdmin\Tests\Unit;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Plamen911\ShopifyAdmin\Client;
+use Plamen911\ShopifyAdmin\ClientCredentials;
 use Plamen911\ShopifyAdmin\Exception\GraphQLException;
 use Plamen911\ShopifyAdmin\Exception\HttpException;
 use Plamen911\ShopifyAdmin\Exception\OutcomeUnknownException;
@@ -42,6 +43,11 @@ final class ClientTest extends TestCase
             new RetryPolicy($attempts, random: static fn (): float => 1.0),
             $this->clock,
         );
+    }
+
+    private function credentials(FakeTransport $transport): ClientCredentials
+    {
+        return new ClientCredentials(new Shop('test-store.myshopify.com'), 'id', 'secret', $transport, $this->clock);
     }
 
     public function testSendsTheExactRequestShopifyExpects(): void
@@ -133,6 +139,92 @@ final class ClientTest extends TestCase
         $transport = new FakeTransport($failure, Reply::data(['ok' => 1]));
 
         self::assertSame(['ok' => 1], $this->client($transport)->mutate(self::MUTATION, repeatable: true));
+    }
+
+    /** @return iterable<string, array{array<mixed>}> */
+    public static function responsesOfMutationsThatRan(): iterable
+    {
+        $error = static fn (array $path): array => [[
+            'message' => 'Access denied',
+            'path' => $path,
+            'extensions' => ['code' => 'ACCESS_DENIED'],
+        ]];
+
+        yield 'payload with one failed field' => [[
+            'data' => ['productUpdate' => ['product' => null, 'userErrors' => []]],
+            'errors' => $error(['productUpdate', 'product', 'inventory']),
+        ]];
+        yield 'whole payload lost because of a failed field' => [[
+            'data' => ['productUpdate' => null],
+            'errors' => $error(['productUpdate', 'product', 'inventory']),
+        ]];
+    }
+
+    /** @param array<mixed> $response */
+    #[DataProvider('responsesOfMutationsThatRan')]
+    public function testMutationThatRanIsNotReportedAsAPlainFailure(array $response): void
+    {
+        try {
+            $this->client(new FakeTransport(Reply::json($response)))->mutate(self::MUTATION);
+            self::fail('Expected an exception.');
+        } catch (OutcomeUnknownException $exception) {
+            $previous = $exception->getPrevious();
+            self::assertInstanceOf(GraphQLException::class, $previous);
+            self::assertSame($response['data'], $previous->data);
+        }
+    }
+
+    public function testRefusedMutationIsAPlainFailure(): void
+    {
+        $transport = new FakeTransport(Reply::json([
+            'data' => ['productUpdate' => null],
+            'errors' => [['message' => 'Access denied', 'path' => ['productUpdate'], 'extensions' => ['code' => 'ACCESS_DENIED']]],
+        ]));
+
+        $this->expectException(GraphQLException::class);
+        $this->client($transport)->mutate(self::MUTATION);
+    }
+
+    public function testDoesNotWaitWhenShopifyAsksForTooLong(): void
+    {
+        $transport = new FakeTransport(new HttpResponse(429, ['retry-after' => '86400'], ''), Reply::data([]));
+
+        try {
+            $this->client($transport)->query(self::QUERY);
+            self::fail('Expected an exception.');
+        } catch (HttpException $exception) {
+            self::assertSame(86400.0, $exception->response->retryAfter());
+            self::assertSame([], $this->clock->sleeps);
+        }
+    }
+
+    /** @return iterable<string, array{HttpResponse|TransportException}> */
+    public static function temporaryTokenFailures(): iterable
+    {
+        yield 'timeout' => [new TransportException('Timed out')];
+        yield 'HTTP 503' => [new HttpResponse(503, [], '')];
+    }
+
+    #[DataProvider('temporaryTokenFailures')]
+    public function testFailedTokenRequestIsRetriedEvenForAMutation(HttpResponse|TransportException $failure): void
+    {
+        $tokens = $this->credentials(new FakeTransport($failure, Reply::json(['access_token' => 'new', 'expires_in' => 86399])));
+        $transport = new FakeTransport(Reply::data(['ok' => 1]));
+
+        self::assertSame(['ok' => 1], $this->client($transport, tokens: $tokens)->mutate(self::MUTATION));
+        self::assertSame('new', $transport->requests[0]->headers['X-Shopify-Access-Token']);
+    }
+
+    public function testWrongCredentialsAreNotRetried(): void
+    {
+        $tokenTransport = new FakeTransport(new HttpResponse(400, [], ''));
+
+        try {
+            $this->client(new FakeTransport(), tokens: $this->credentials($tokenTransport))->query(self::QUERY);
+            self::fail('Expected an exception.');
+        } catch (HttpException) {
+            self::assertCount(1, $tokenTransport->requests);
+        }
     }
 
     public function testMutationIsRetriedWhenTheConnectionWasNeverMade(): void
