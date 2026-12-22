@@ -34,7 +34,7 @@ foreach ($client->paginate($query, 'products') as $product) {
     echo "{$product['id']}  {$product['title']}\n";
 
     foreach ($product['variants']['nodes'] as $variant) {
-        $sku = $variant['sku'] ?? '(no SKU)';
+        $sku = ($variant['sku'] ?? '') ?: '(no SKU)';
         echo "  {$sku}  {$variant['price']}\n";
     }
     echo "----\n";

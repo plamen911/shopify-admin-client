@@ -12,10 +12,10 @@
   "require": {
     "php": "^8.2",
     "ext-curl": "*",
-    "ext-json": "*",
-    "ext-ctype": "*"
+    "ext-json": "*"
   },
   "require-dev": {
+    "ext-ctype": "*",
     "phpunit/phpunit": "^11.5",
     "phpstan/phpstan": "^2.1"
   },

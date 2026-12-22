@@ -25,10 +25,14 @@ $query = <<<'GRAPHQL'
     }
     GRAPHQL;
 
-$data = $client->query(
-    $query,
-    ['type' => $argv[1] ?? 'Product'],
-);
+$type = $argv[1] ?? 'Product';
+$data = $client->query($query, ['type' => $type]);
+
+// Shopify returns null, not an error, for an unknown type. Some types, such as enums, have no fields.
+if ($data['__type'] === null) {
+    fwrite(STDERR, "Type not found: {$type}\n");
+    exit(1);
+}
 
 foreach ($data['__type']['fields'] ?? [] as $field) {
     echo $field['name'], ' - ', strtok((string) $field['description'], "\n"), "\n";
