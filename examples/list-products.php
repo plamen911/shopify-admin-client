@@ -18,11 +18,11 @@ $client = new Client($shop, new ClientCredentials(
 $query = <<<'GRAPHQL'
     query ($cursor: String) {
       products(first: 50, after: $cursor) {
-        nodes { 
-          id 
-          title 
-          variants(first: 10) { 
-            nodes { sku price } 
+        nodes {
+          id
+          title
+          variants(first: 10) {
+            nodes { sku price }
           }
         }
         pageInfo { hasNextPage endCursor }

@@ -19,9 +19,9 @@ $client = new Client($shop, new ClientCredentials(
 
 $query = <<<'GRAPHQL'
     query ($type: String!) {
-      __type(name: $type) { 
-        fields { name description } 
-      } 
+      __type(name: $type) {
+        fields { name description }
+      }
     }
     GRAPHQL;
 
