@@ -1,0 +1,42 @@
+{
+  "name": "plamen911/shopify-admin-client",
+  "description": "Small Shopify GraphQL Admin API client in plain PHP: cost-aware rate limiting, safe retries, cursor pagination.",
+  "type": "library",
+  "license": "MIT",
+  "authors": [
+    {
+      "name": "Plamen Markov",
+      "email": "plamen@lynxlake.org"
+    }
+  ],
+  "require": {
+    "php": "^8.2",
+    "ext-curl": "*",
+    "ext-json": "*"
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^11.5",
+    "phpstan/phpstan": "^2.1"
+  },
+  "autoload": {
+    "psr-4": {
+      "Plamen911\\ShopifyAdmin\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Plamen911\\ShopifyAdmin\\Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "test": "phpunit --testsuite unit",
+    "test:live": "phpunit --testsuite live",
+    "stan": "phpstan analyse --memory-limit=512M"
+  },
+  "config": {
+    "sort-packages": true,
+    "platform": {
+      "php": "8.2.0"
+    }
+  }
+}
