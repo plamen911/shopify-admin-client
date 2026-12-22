@@ -1,5 +1,7 @@
 # Shopify Admin client
 
+[![CI](https://github.com/plamen911/shopify-admin-client/actions/workflows/ci.yml/badge.svg)](https://github.com/plamen911/shopify-admin-client/actions/workflows/ci.yml)
+
 A small client for Shopify's GraphQL Admin API in plain PHP 8.2+. It has no runtime dependencies beyond the cURL, JSON and ctype extensions.
 
 It does three things carefully: it waits before a request would be throttled, it retries only when that is safe, and it walks through paginated results.
