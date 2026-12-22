@@ -18,7 +18,13 @@ $client = new Client($shop, new ClientCredentials(
 $query = <<<'GRAPHQL'
     query ($cursor: String) {
       products(first: 50, after: $cursor) {
-        nodes { id title }
+        nodes { 
+          id 
+          title 
+          variants(first: 10) { 
+            nodes { sku price } 
+          }
+        }
         pageInfo { hasNextPage endCursor }
       }
     }
@@ -26,4 +32,10 @@ $query = <<<'GRAPHQL'
 
 foreach ($client->paginate($query, 'products') as $product) {
     echo "{$product['id']}  {$product['title']}\n";
+
+    foreach ($product['variants']['nodes'] as $variant) {
+        $sku = $variant['sku'] ?? '(no SKU)';
+        echo "  {$sku}  {$variant['price']}\n";
+    }
+    echo "----\n";
 }
